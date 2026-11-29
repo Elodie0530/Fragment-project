@@ -368,21 +368,18 @@ function TreeProgressChapters({
             const startY = from.y + nodeHeight / 2;
 
             // arrivée à gauche du chapitre cible
-            const endX = to.x - 1;
+            const endX = to.x - (isPlayed ? 4 : 1);
             const endY = to.y + nodeHeight / 2;
-
-            const curve = Math.max(115, Math.abs(endX - startX) * 0.45);
 
             const path =
               endX >= startX
-                ? `M ${startX} ${startY}
-                   C ${startX + curve} ${startY},
-                     ${endX - curve} ${endY},
-                     ${endX} ${endY}`
+                ? `M ${startX} ${startY} L ${endX} ${endY}`
                 : `M ${startX} ${startY}
-                   C ${startX + curve} ${startY + 65},
-                     ${endX - curve} ${endY + 65},
-                     ${endX} ${endY}`;
+         L ${startX + 20} ${startY}
+         L ${startX + 20} ${startY + 50}
+         L ${endX - 20} ${endY + 50}
+         L ${endX - 20} ${endY}
+         L ${endX} ${endY}`;
 
             return (
               <path
