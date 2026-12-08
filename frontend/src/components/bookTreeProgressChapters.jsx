@@ -124,7 +124,7 @@ function TreeProgressChapters({
     nextChapterIdsByChapter.set(chapter.id, next);
   });
 
-  // calcul des distances depuis le chapitre de départ
+  // calcul des niveaux à partir du chapitre de départ
   const start = chapters.find((chapter) => chapter.is_first);
   const chapterLevels = new Map();
   const queue = [];
@@ -137,7 +137,9 @@ function TreeProgressChapters({
   let queueIndex = 0;
 
   while (queueIndex < queue.length) {
-    const chapterId = queue[queueIndex++];
+    const chapterId = queue[queueIndex];
+    queueIndex += 1;
+
     const level = chapterLevels.get(chapterId);
 
     (nextChapterIdsByChapter.get(chapterId) ?? []).forEach((nextId) => {
@@ -150,13 +152,14 @@ function TreeProgressChapters({
 
   const maxLevel = Math.max(0, ...chapterLevels.values());
 
+  // les chapitres non accessibles depuis le départ sont placés à la fin
   chapters.forEach((chapter) => {
     if (!chapterLevels.has(chapter.id)) {
       chapterLevels.set(chapter.id, maxLevel + 1);
     }
   });
 
-  // regroupement par niveau
+  // regroupement des chapitres par niveau
   const chapterLayers = new Map();
 
   chapters.forEach((chapter) => {
@@ -169,181 +172,72 @@ function TreeProgressChapters({
     chapterLayers.get(level).push(chapter);
   });
 
-  // dimensions des nœuds
-  const nodeWidth = 112;
-  const nodeHeight = 58;
-  const gapX = 105;
-  const gapY = 28;
-  const padding = 40;
+  // rapprochement des chapitres liés pour limiter les croisements
+  for (let level = 1; level <= maxLevel + 1; level += 1) {
+    const previous = chapterLayers.get(level - 1) ?? [];
+    const current = chapterLayers.get(level) ?? [];
 
-  const fountainChapterId = 2;
-
-  // ordonner les chapitres selon leurs liens pour rapprocher les nœuds qui communiquent.
-  for (let iteration = 0; iteration < 6; iteration++) {
-    for (let level = 1; level <= maxLevel + 1; level++) {
-      const previous = chapterLayers.get(level - 1) ?? [];
-      const current = chapterLayers.get(level) ?? [];
-
-      const previousOrder = new Map(
-        previous.map((chapter, index) => [chapter.id, index]),
-      );
-
-      const getParentPosition = (chapter) => {
-        const positions = (previousChapterIdsByChapter.get(chapter.id) ?? [])
-          .map((id) => previousOrder.get(id))
-          .filter((position) => position !== undefined);
-
-        if (!positions.length) return Infinity;
-
-        return (
-          positions.reduce((sum, value) => sum + value, 0) / positions.length
-        );
-      };
-
-      current.sort(
-        (a, b) =>
-          getParentPosition(a) - getParentPosition(b) || a.number - b.number,
-      );
-    }
-
-    for (let level = maxLevel; level >= 0; level--) {
-      const next = chapterLayers.get(level + 1) ?? [];
-      const current = chapterLayers.get(level) ?? [];
-
-      const nextOrder = new Map(
-        next.map((chapter, index) => [chapter.id, index]),
-      );
-
-      const getChildPosition = (chapter) => {
-        const positions = (nextChapterIdsByChapter.get(chapter.id) ?? [])
-          .map((id) => nextOrder.get(id))
-          .filter((position) => position !== undefined);
-
-        if (!positions.length) return Infinity;
-
-        return (
-          positions.reduce((sum, value) => sum + value, 0) / positions.length
-        );
-      };
-
-      current.sort(
-        (a, b) =>
-          getChildPosition(a) - getChildPosition(b) || a.number - b.number,
-      );
-    }
-  }
-
-  // la fontaine est positionnée au centre de sa couche.
-  chapterLayers.forEach((layer) => {
-    const index = layer.findIndex(
-      (chapter) => chapter.id === fountainChapterId,
+    const previousOrder = new Map(
+      previous.map((chapter, index) => [chapter.id, index]),
     );
 
-    if (index === -1) return;
+    const averageParentPosition = (chapter) => {
+      const parentPositions = (
+        previousChapterIdsByChapter.get(chapter.id) ?? []
+      )
+        .map((parentId) => previousOrder.get(parentId))
+        .filter((index) => index !== undefined);
 
-    const [fountain] = layer.splice(index, 1);
-    layer.splice(Math.floor(layer.length / 2), 0, fountain);
-  });
+      if (parentPositions.length === 0) return Infinity;
 
-  // positionnement des nœuds
+      const total = parentPositions.reduce((sum, index) => sum + index, 0);
+
+      return total / parentPositions.length;
+    };
+
+    current.sort((a, b) => {
+      return (
+        averageParentPosition(a) - averageParentPosition(b) ||
+        a.number - b.number
+      );
+    });
+  }
+
+  // dimensions de la carte
+  const nodeWidth = 112;
+  const nodeHeight = 58;
+  const gapX = 65;
+  const gapY = 30;
+  const padding = 30;
+
+  // positionnement des chapitres
   const chapterNodes = [];
   const chapterNodesById = new Map();
 
-  // niveaux triés pour positionner les chapitres de gauche à droite
-  const sortedLevels = [...chapterLayers.keys()].sort((a, b) => a - b);
+  [...chapterLayers.keys()]
+    .sort((a, b) => a - b)
+    .forEach((level) => {
+      chapterLayers.get(level).forEach((chapter, index) => {
+        const node = {
+          chapter,
+          x: padding + level * (nodeWidth + gapX),
+          y: padding + index * (nodeHeight + gapY),
+        };
 
-  sortedLevels.forEach((level) => {
-    const layer = chapterLayers.get(level);
-
-    layer.forEach((chapter, index) => {
-      let x = padding + level * (nodeWidth + gapX);
-      let y = padding + index * (nodeHeight + gapY);
-
-      // la place de la fontaine sert de repère vertical.
-      if (chapter.id === fountainChapterId) {
-        y = padding + ((layer.length - 1) * (nodeHeight + gapY)) / 2;
-      }
-
-      const node = { chapter, x, y };
-
-      chapterNodes.push(node);
-      chapterNodesById.set(chapter.id, node);
-    });
-  });
-
-  // calcul des connexions de retour
-  const returnLaneByEdgeId = new Map();
-
-  const returnConnections = chapterConnections
-    .map((connection) => {
-      const from = chapterNodesById.get(connection.from);
-      const to = chapterNodesById.get(connection.to);
-
-      if (!from || !to) return null;
-
-      // une connexion est un retour si sa destination est située à gauche.
-      if (to.x >= from.x + nodeWidth) return null;
-
-      const horizontalDistance = from.x - (to.x + nodeWidth);
-
-      return {
-        ...connection,
-        from,
-        to,
-        horizontalDistance,
-      };
-    })
-    .filter(Boolean);
-
-  // un retour court reste près des chapitres concernés.
-  // un retour long passe sous la carte, sur une voie individuelle.
-  const localReturnLimit = nodeWidth + gapX * 1.5;
-
-  const longReturnConnections = returnConnections
-    .filter((connection) => connection.horizontalDistance > localReturnLimit)
-    .sort((a, b) => {
-      const aY = a.from.y + a.to.y;
-      const bY = b.from.y + b.to.y;
-      return aY - bY;
-    });
-
-  // position de départ des voies longues : sous tous les chapitres.
-  const maxNodeBottom = Math.max(
-    ...chapterNodes.map((node) => node.y + nodeHeight),
-  );
-
-  const returnLaneStartY = maxNodeBottom + 35;
-  const returnLaneSpacing = 18;
-
-  longReturnConnections.forEach((connection, index) => {
-    returnLaneByEdgeId.set(connection.id, {
-      type: "long",
-      laneY: returnLaneStartY + index * returnLaneSpacing,
-    });
-  });
-
-  // les retours courts n'ont pas besoin de voie extérieure.
-  returnConnections.forEach((connection) => {
-    if (!returnLaneByEdgeId.has(connection.id)) {
-      returnLaneByEdgeId.set(connection.id, {
-        type: "local",
+        chapterNodes.push(node);
+        chapterNodesById.set(chapter.id, node);
       });
-    }
-  });
+    });
 
-  // dimensions de la carte, en tenant compte des retours longs.
-  const maxLayerLevel = Math.max(...sortedLevels);
+  const layerLevels = [...chapterLayers.keys()];
 
-  const width = padding * 2 + (maxLayerLevel + 1) * (nodeWidth + gapX) - gapX;
+  const width =
+    padding * 2 + (Math.max(...layerLevels) + 1) * (nodeWidth + gapX);
 
-  const height = Math.max(
-    maxNodeBottom + padding,
-    longReturnConnections.length > 0
-      ? returnLaneStartY +
-          (longReturnConnections.length - 1) * returnLaneSpacing +
-          padding
-      : 0,
-  );
+  const height =
+    padding * 2 +
+    Math.max(...[...chapterLayers.values()].map((layer) => layer.length)) *
+      (nodeHeight + gapY);
 
   // identification des passages réellement parcourus
   const playedConnections = new Map();
@@ -466,57 +360,30 @@ function TreeProgressChapters({
             const from = chapterNodesById.get(edge.from);
             const to = chapterNodesById.get(edge.to);
 
-            if (!from || !to) return null;
-
             const state = playedConnections.get(edge.id);
             const isPlayed = Boolean(state);
 
-            const startX = from.x + nodeWidth;
+            // départ à droite du chapitre source
+            const startX = from.x + nodeWidth + 1;
             const startY = from.y + nodeHeight / 2;
-            const endX = to.x;
+
+            // arrivée à gauche du chapitre cible
+            const endX = to.x - 1;
             const endY = to.y + nodeHeight / 2;
 
-            let path;
+            const curve = Math.max(115, Math.abs(endX - startX) * 0.45);
 
-            if (endX >= startX) {
-              // connexion vers l'avant : courbe de Bézier existante.
-              const curve = Math.max(25, (endX - startX) * 0.4);
+            const path =
+              endX >= startX
+                ? `M ${startX} ${startY}
+                   C ${startX + curve} ${startY},
+                     ${endX - curve} ${endY},
+                     ${endX} ${endY}`
+                : `M ${startX} ${startY}
+                   C ${startX + curve} ${startY + 65},
+                     ${endX - curve} ${endY + 65},
+                     ${endX} ${endY}`;
 
-              path = `
-    M ${startX} ${startY}
-    C ${startX + curve} ${startY},
-      ${endX - curve} ${endY},
-      ${endX} ${endY}
-  `;
-            } else {
-              const returnLane = returnLaneByEdgeId.get(edge.id);
-
-              if (returnLane?.type === "local") {
-                // petit retour : courbe locale sous les deux chapitres.
-                const curve = Math.max(30, (startX - endX) * 0.4);
-                const localY = Math.max(startY, endY) + 15;
-
-                path = `
-      M ${startX} ${startY}
-      C ${startX - curve} ${localY},
-        ${endX + curve} ${localY},
-        ${endX} ${endY}
-    `;
-              } else {
-                // grand retour : voie individuelle sous la carte.
-                const laneY = returnLane.laneY;
-                const radius = 8;
-
-                path = `
-      M ${startX} ${startY}
-      L ${startX} ${laneY - radius}
-      Q ${startX} ${laneY}, ${startX - radius} ${laneY}
-      L ${endX + radius} ${laneY}
-      Q ${endX} ${laneY}, ${endX} ${laneY - radius}
-      L ${endX} ${endY}
-    `;
-              }
-            }
             return (
               <path
                 key={edge.id}
@@ -526,6 +393,7 @@ function TreeProgressChapters({
               />
             );
           })}
+
           {chapterNodes.map(({ chapter, x, y }) => {
             const versions = readVersionsByChapter.get(chapter.number);
 
